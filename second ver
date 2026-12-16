@@ -1,5 +1,5 @@
 --[[
-    SAR UI - custom Roblox Luau UI library
+    SAR UI - custom Roblox Luau UI library (Christmas edition)
 
     left rail = search + tabs, middle = channels + pages, right rail = quick buttons
     profile card (PC): sits outside the window, bottom middle, with a small gap under it. it
@@ -18,6 +18,13 @@
     CreateWindow options (extra):
         LoadingScreen = false   skip the loading screen
         LoadingTime = 2.8       loading screen length in seconds
+
+    christmas edition:
+        default theme is "Christmas" (also: Poinsettia, Frost, plus the old ones)
+        Snow = false            turn the falling snow off
+        SnowAmount = 26         how many flakes are shown (0 - 40, 0 - 24 on mobile)
+        Lights = false          hide the twinkling lights under the top bar
+        SantaHat = false        hide the little hat on the window logo
 
     mobile / small screens:
         the window fits the screen automatically (portrait and landscape). the tab list
@@ -44,6 +51,7 @@
     window:
         Tab, SelectTab, Search, Notify, Dialog, Toggle, SetTheme, SetAccent,
         SetTransparency, SetTitle, SetProfile, SetProfileVisible, SetLayout,
+        SetSnow, SetSnowAmount, SetLights,
         SaveConfig, LoadConfig, DeleteConfig, ListConfigs,
         CreateSettingsTab, Destroy
 
@@ -51,7 +59,7 @@
         DisplayName, Username, UserId, Game   (Game overrides the auto detected game name)
 ]]
 
-local SAR = { Version = "1.5.5", Windows = {} }
+local SAR = { Version = "1.6.0", Windows = {} }
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -89,6 +97,11 @@ local PROFILE_W = 380
 local PROFILE_CARD_H = 68
 local PROFILE_GAP = 8
 
+-- christmas extras: snowflake pool (the slider can show fewer) and bulbs under the top bar
+local SNOW_POOL = MOBILE and 24 or 40
+local SNOW_DEFAULT = MOBILE and 14 or 26
+local LIGHT_COUNT = 24
+
 ---------------------------------------------------------------- themes
 
 local function rgb(r, g, b)
@@ -124,6 +137,31 @@ local Dark = {
 
 SAR.Themes = {
     Dark = Dark,
+    -- pine green with a christmas red accent (default)
+    Christmas = derive(Dark, {
+        Background = rgb(14, 24, 18), Topbar = rgb(19, 33, 25), Sidebar = rgb(16, 28, 21),
+        Panel = rgb(14, 24, 18), Element = rgb(25, 42, 32), ElementHover = rgb(34, 57, 44),
+        Field = rgb(17, 30, 23), Track = rgb(55, 78, 65), Outline = rgb(46, 72, 57),
+        Accent = rgb(214, 52, 60), AccentText = rgb(255, 255, 255),
+        Text = rgb(244, 238, 228), SubText = rgb(150, 172, 159),
+        Success = rgb(96, 200, 130), Warning = rgb(240, 196, 84),
+    }),
+    -- deep berry red with a gold accent
+    Poinsettia = derive(Dark, {
+        Background = rgb(24, 12, 14), Topbar = rgb(33, 16, 19), Sidebar = rgb(28, 14, 17),
+        Panel = rgb(24, 12, 14), Element = rgb(43, 22, 26), ElementHover = rgb(57, 30, 35),
+        Field = rgb(30, 15, 18), Track = rgb(78, 48, 54), Outline = rgb(70, 42, 48),
+        Accent = rgb(238, 190, 80), AccentText = rgb(40, 26, 6),
+        Text = rgb(246, 238, 228), SubText = rgb(176, 150, 150),
+    }),
+    -- icy navy with a frosty blue accent
+    Frost = derive(Dark, {
+        Background = rgb(12, 18, 28), Topbar = rgb(16, 25, 39), Sidebar = rgb(14, 21, 33),
+        Panel = rgb(12, 18, 28), Element = rgb(22, 34, 52), ElementHover = rgb(30, 46, 70),
+        Field = rgb(15, 23, 36), Track = rgb(48, 66, 94), Outline = rgb(40, 58, 84),
+        Accent = rgb(120, 196, 240), AccentText = rgb(8, 20, 34),
+        Text = rgb(232, 242, 252), SubText = rgb(138, 160, 184),
+    }),
     Midnight = derive(Dark, {
         Background = rgb(11, 13, 22), Topbar = rgb(15, 18, 30), Sidebar = rgb(13, 16, 26),
         Panel = rgb(11, 13, 22), Element = rgb(21, 25, 40), ElementHover = rgb(29, 34, 54),
@@ -2647,6 +2685,202 @@ function Window:SetProfileVisible(state)
     self:_refreshProfile()
 end
 
+---------------------------------------------------------------- christmas extras
+
+local LIGHT_COLORS = {
+    rgb(232, 64, 70), rgb(244, 200, 88), rgb(84, 196, 120), rgb(96, 164, 240),
+}
+
+-- snow is white on dark themes and a soft blue-grey on light ones so it never disappears
+local function snowColor(theme)
+    local bg = theme.Background
+    if (bg.R + bg.G + bg.B) / 3 > 0.55 then
+        return rgb(150, 182, 220)
+    end
+    return rgb(244, 248, 255)
+end
+
+-- small santa hat sitting on the window logo, drawn from 3 plain frames
+local function santaHat(win, logo)
+    local hat = create(win, "Frame", {
+        Name = "SantaHat",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, -9),
+        Size = UDim2.fromOffset(22, 11),
+        ZIndex = 4,
+        Parent = logo,
+    })
+    local cap = create(win, "Frame", {
+        BackgroundColor3 = rgb(200, 32, 48),
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(3, 2),
+        Size = UDim2.fromOffset(14, 8),
+        Rotation = -12,
+        ZIndex = 4,
+        Parent = hat,
+    })
+    corner(cap, 4)
+    local band = create(win, "Frame", {
+        BackgroundColor3 = rgb(250, 250, 250),
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 7),
+        Size = UDim2.fromOffset(22, 4),
+        ZIndex = 5,
+        Parent = hat,
+    })
+    corner(band, 2)
+    local pom = create(win, "Frame", {
+        BackgroundColor3 = rgb(250, 250, 250),
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(14, 0),
+        Size = UDim2.fromOffset(6, 6),
+        ZIndex = 5,
+        Parent = hat,
+    })
+    corner(pom, 3)
+    return hat
+end
+
+-- falling snow: a pool of tiny round frames moved by one Heartbeat connection. it only runs
+-- while the window is visible and only touches the flakes the "Snow amount" slider shows
+function Window:_buildSnow(main)
+    local layer = create(self, "Frame", {
+        Name = "Snow",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Visible = self._snowOn,
+        ZIndex = 3,
+        Parent = main,
+    })
+    local rng = Random.new()
+    local color = snowColor(self.Theme)
+    local flakes = {}
+    for i = 1, SNOW_POOL do
+        local size = rng:NextInteger(2, 4)
+        local f = create(self, "Frame", {
+            BackgroundColor3 = color,
+            BackgroundTransparency = 0.7 - (size - 2) * 0.15,
+            BorderSizePixel = 0,
+            Size = UDim2.fromOffset(size, size),
+            Visible = i <= self._snowCount,
+            Parent = layer,
+        })
+        corner(f, size)
+        local s = {
+            f = f,
+            x = rng:NextNumber(),
+            y = rng:NextNumber(0, 520),
+            speed = 14 + size * 9 + rng:NextNumber(0, 10),
+            amp = rng:NextNumber(3, 10),
+            freq = rng:NextNumber(0.6, 1.6),
+            phase = rng:NextNumber(0, 6.28),
+        }
+        f.Position = UDim2.new(s.x, 0, 0, s.y)
+        flakes[i] = s
+    end
+    self._snowLayer = layer
+    self._snowFlakes = flakes
+
+    self:_hook(layer, function()
+        local c = snowColor(self.Theme)
+        for _, s in ipairs(flakes) do
+            s.f.BackgroundColor3 = c
+        end
+    end)
+
+    local t = 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        if self._destroyed or not self._snowOn or not self.Visible then
+            return
+        end
+        local h = layer.AbsoluteSize.Y
+        if h <= 0 then
+            return
+        end
+        dt = math.min(dt, 0.1)
+        t += dt
+        for i = 1, self._snowCount do
+            local s = flakes[i]
+            local y = s.y + s.speed * dt
+            if y > h + 4 then
+                y = -6 - rng:NextNumber(0, 30)
+                s.x = rng:NextNumber()
+            end
+            s.y = y
+            s.f.Position = UDim2.new(s.x, math.sin(t * s.freq + s.phase) * s.amp, 0, y)
+        end
+    end)
+end
+
+-- string of lights hanging under the top bar (42px tall). bulbs blink in a 3 step chase
+function Window:_buildLights(main)
+    local row = create(self, "Frame", {
+        Name = "Lights",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 42),
+        Size = UDim2.new(1, 0, 0, 8),
+        Visible = self._lightsOn,
+        ZIndex = 3,
+        Parent = main,
+    })
+    local bulbs = {}
+    for i = 1, LIGHT_COUNT do
+        local b = create(self, "Frame", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            BackgroundColor3 = LIGHT_COLORS[(i - 1) % #LIGHT_COLORS + 1],
+            BorderSizePixel = 0,
+            Position = UDim2.new((i - 0.5) / LIGHT_COUNT, 0, 0, (i % 2 == 0) and 1 or 0),
+            Size = UDim2.fromOffset(4, 5),
+            Parent = row,
+        })
+        corner(b, 2)
+        bulbs[i] = b
+    end
+    self._lightsRow = row
+
+    local acc, phase = 0, 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        if self._destroyed or not self._lightsOn or not self.Visible then
+            return
+        end
+        acc += dt
+        if acc < 0.6 then
+            return
+        end
+        acc = 0
+        phase = (phase + 1) % 3
+        for i, b in ipairs(bulbs) do
+            b.BackgroundTransparency = ((i + phase) % 3 == 0) and 0.65 or 0
+        end
+    end)
+end
+
+function Window:SetSnow(state)
+    self._snowOn = state and true or false
+    if self._snowLayer then
+        self._snowLayer.Visible = self._snowOn
+    end
+end
+
+function Window:SetSnowAmount(n)
+    local flakes = self._snowFlakes or {}
+    n = math.clamp(math.floor(tonumber(n) or SNOW_DEFAULT), 0, #flakes)
+    self._snowCount = n
+    for i, s in ipairs(flakes) do
+        s.f.Visible = i <= n
+    end
+end
+
+function Window:SetLights(state)
+    self._lightsOn = state and true or false
+    if self._lightsRow then
+        self._lightsRow.Visible = self._lightsOn
+    end
+end
+
 function Window:SetProfile(info)
     info = info or {}
     if info.DisplayName then
@@ -3141,6 +3375,37 @@ function Window:CreateSettingsTab(opts)
             self:SetProfileVisible(v)
         end,
     })
+    ui:Toggle({
+        Title = "Snowfall",
+        Desc = "Snow drifts down over the window.",
+        Default = self._snowOn,
+        Flag = "sar_snow",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetSnow(v)
+        end,
+    })
+    ui:Slider({
+        Title = "Snow amount",
+        Min = 0,
+        Max = SNOW_POOL,
+        Default = self._snowCount,
+        Flag = "sar_snow_amount",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetSnowAmount(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "Christmas lights",
+        Desc = "Twinkling lights hang under the top bar.",
+        Default = self._lightsOn,
+        Flag = "sar_lights",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetLights(v)
+        end,
+    })
     ui:Button({
         Title = "Destroy UI",
         Desc = "Removes the window until you run the script again",
@@ -3265,13 +3530,13 @@ end
 
 -- { status text, progress target, share of the total time }
 local LOAD_STEPS = {
-    { "initializing core", 0.12, 0.10 },
-    { "loading themes", 0.30, 0.16 },
-    { "building window", 0.50, 0.20 },
-    { "hooking elements", 0.68, 0.16 },
-    { "syncing config", 0.86, 0.18 },
-    { "finishing up", 0.96, 0.12 },
-    { "ready", 1, 0.08 },
+    { "unwrapping the ui", 0.12, 0.10 },
+    { "hanging the lights", 0.30, 0.16 },
+    { "decorating the tree", 0.50, 0.20 },
+    { "wrapping presents", 0.68, 0.16 },
+    { "checking the list twice", 0.86, 0.18 },
+    { "warming up the sleigh", 0.96, 0.12 },
+    { "merry christmas", 1, 0.08 },
 }
 
 -- lucide "tornado" icon drawn from 5 rounded bars
@@ -3390,7 +3655,7 @@ local function playLoader(opts, theme)
         Parent = card,
     })
     textLabel(nil, {
-        Text = "loading interface",
+        Text = "happy holidays",
         Font = FONT_REG,
         TextSize = 13,
         TextColor3 = theme.SubText,
@@ -3525,10 +3790,12 @@ function SAR:CreateWindow(opts)
     local self = setmetatable({}, Window)
     self.Title = opts.Title or "SAR UI"
     self.ThemeName = type(opts.Theme) == "string" and opts.Theme or "Custom"
-    local baseTheme = type(opts.Theme) == "table" and opts.Theme or SAR.Themes[opts.Theme or "Dark"] or Dark
+    local baseTheme = type(opts.Theme) == "table" and opts.Theme
+        or SAR.Themes[opts.Theme or "Christmas"]
+        or SAR.Themes.Christmas
     self.Theme = derive(Dark, baseTheme)
     if self.ThemeName == "Custom" and type(opts.Theme) ~= "table" then
-        self.ThemeName = "Dark"
+        self.ThemeName = "Christmas"
     end
     self.Flags = {}
     self.Tabs = {}
@@ -3550,6 +3817,11 @@ function SAR:CreateWindow(opts)
     self._breakpoint = tonumber(opts.CompactBreakpoint) or 680
     self._resizable = opts.Resizable ~= false
     self._autoSize = opts.Size == nil
+
+    -- christmas extras
+    self._snowOn = opts.Snow ~= false
+    self._snowCount = math.clamp(math.floor(tonumber(opts.SnowAmount) or SNOW_DEFAULT), 0, SNOW_POOL)
+    self._lightsOn = opts.Lights ~= false
     self._drawer = nil
 
     local LW = opts.LeftWidth or 168
@@ -3702,6 +3974,10 @@ function SAR:CreateWindow(opts)
         }, { BackgroundColor3 = "Accent" })
         corner(logo, 4)
         tornadoIcon(self, logo, 16, "AccentText")
+    end
+
+    if opts.SantaHat ~= false then
+        santaHat(self, logo)
     end
 
     self._titleLabel = textLabel(self, {
@@ -4148,7 +4424,7 @@ function SAR:CreateWindow(opts)
     -- fixed footer text under the profile. plain TextLabel, no API touches it
     self._footer = textLabel(self, {
         Name = "Footer",
-        Text = "SAR UI",
+        Text = "SAR UI  |  Merry Christmas",
         Font = FONT_BOLD,
         TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Center,
@@ -4230,6 +4506,10 @@ function SAR:CreateWindow(opts)
     else
         grip.Visible = false
     end
+
+    -- christmas extras: snow + lights (drawn above the pages, below dialogs)
+    self:_buildSnow(main)
+    self:_buildLights(main)
 
     -- notifications (300 wide max, shrinks on narrow screens)
     local notif = create(self, "Frame", {
