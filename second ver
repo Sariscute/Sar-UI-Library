@@ -2884,16 +2884,9 @@ function Window:SetLights(state)
     end
 end
 
--- floating open button (shows while the window is hidden). without a keyboard it's the only way
--- to bring the window back, so on mobile turning it off also removes the minimize button
+-- floating open button (shows while the window is hidden)
 function Window:SetFloatingButton(state)
     self._floating = state and true or false
-    if self._minBtn then
-        self._minBtn.Visible = self._floating or not MOBILE
-    end
-    if MOBILE and not self._floating and not self.Visible then
-        self:Toggle(true)
-    end
     if self._openButton then
         self._openButton.Visible = self._floating and not self.Visible
     end
@@ -3395,8 +3388,7 @@ function Window:CreateSettingsTab(opts)
     })
     ui:Toggle({
         Title = "Floating button",
-        Desc = MOBILE and "Turning this off also removes the minimize button."
-            or "Shows a button to reopen the window when it is hidden.",
+        Desc = "Shows a button to reopen the window when it is hidden.",
         Default = self._floating,
         Flag = "sar_floating_button",
         CallOnCreate = false,
@@ -4107,8 +4099,6 @@ function SAR:CreateWindow(opts)
     local closeBtn = topButton("close", 2, "Danger", rightGroup)
     quickBtn.Visible = false
     self._quickBtn = quickBtn
-    self._minBtn = minBtn
-    minBtn.Visible = self._floating or not MOBILE
 
     -- drag by the top bar. the window glides to the cursor instead of snapping
     -- keeps at least 100px of the window on screen and the top bar reachable
