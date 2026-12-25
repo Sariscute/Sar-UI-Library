@@ -1,5 +1,5 @@
 --[[
-    SAR UI - custom Roblox Luau UI library
+    SAR UI - custom Roblox Luau UI library (New Year's edition)
 
     left rail = search + tabs, middle = channels + pages, right rail = quick buttons
     profile card (PC): sits outside the window, bottom middle, with a small gap under it. it
@@ -18,6 +18,24 @@
     CreateWindow options (extra):
         LoadingScreen = false   skip the loading screen
         LoadingTime = 2.8       loading screen length in seconds
+
+        FloatingButton = false  no floating open button when the window is hidden
+                                (also a toggle in the settings tab)
+
+    new year's edition:
+        default theme is "New Year" (also: Rose Gold, Fireworks, plus the old ones)
+        Confetti = false        turn the falling confetti off
+        ConfettiAmount = 26     how many pieces are shown (0 - 40, 0 - 24 on mobile)
+        Fireworks = false       turn the fireworks off
+        Lights = false          hide the party lights under the top bar
+        PartyHat = false        hide the little hat on the window logo
+        Countdown = false       footer shows a plain greeting instead of the countdown
+        the countdown runs in December on the player's own clock. at midnight the window
+        sets off fireworks and shows a notification.
+        window:Celebrate(3)     sets off fireworks by hand (1 - 3 bursts)
+
+        scripts made for the christmas edition still work: Snow, SnowAmount, SantaHat, SetSnow,
+        SetSnowAmount and the old theme names point to the new versions.
 
     mobile / small screens:
         the window fits the screen automatically (portrait and landscape). the tab list
@@ -44,6 +62,8 @@
     window:
         Tab, SelectTab, Search, Notify, Dialog, Toggle, SetTheme, SetAccent,
         SetTransparency, SetTitle, SetProfile, SetProfileVisible, SetLayout,
+        SetConfetti, SetConfettiAmount, SetFireworks, Celebrate, SetLights, SetCountdown,
+        SetFloatingButton,
         SaveConfig, LoadConfig, DeleteConfig, ListConfigs,
         CreateSettingsTab, Destroy
 
@@ -51,7 +71,7 @@
         DisplayName, Username, UserId, Game   (Game overrides the auto detected game name)
 ]]
 
-local SAR = { Version = "1.5.5", Windows = {} }
+local SAR = { Version = "1.7.0", Windows = {} }
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -89,6 +109,33 @@ local PROFILE_W = 380
 local PROFILE_CARD_H = 68
 local PROFILE_GAP = 8
 
+-- new year extras: confetti pool (the slider can show fewer), firework pool, bulbs under the top bar
+local CONFETTI_POOL = MOBILE and 24 or 40
+local CONFETTI_DEFAULT = MOBILE and 14 or 26
+local FIREWORK_BURSTS = 3
+local FIREWORK_SPARKS = MOBILE and 10 or 16
+local LIGHT_COUNT = 24
+
+-- the year being celebrated + seconds left until it starts (nil outside December).
+-- uses the player's local clock
+local function newYearInfo()
+    local d = os.date("*t")
+    if d.month ~= 12 then
+        return d.year, nil
+    end
+    local now = os.time({ year = d.year, month = 12, day = d.day, hour = d.hour, min = d.min, sec = d.sec })
+    local target = os.time({ year = d.year + 1, month = 1, day = 1, hour = 0, min = 0, sec = 0 })
+    return d.year + 1, math.max(target - now, 0)
+end
+
+-- first value that isn't nil (new option name first, then the christmas edition name)
+local function either(a, b)
+    if a ~= nil then
+        return a
+    end
+    return b
+end
+
 ---------------------------------------------------------------- themes
 
 local function rgb(r, g, b)
@@ -124,6 +171,31 @@ local Dark = {
 
 SAR.Themes = {
     Dark = Dark,
+    -- midnight sky with a gold accent (default)
+    ["New Year"] = derive(Dark, {
+        Background = rgb(13, 12, 22), Topbar = rgb(20, 18, 33), Sidebar = rgb(16, 15, 27),
+        Panel = rgb(13, 12, 22), Element = rgb(27, 25, 43), ElementHover = rgb(38, 35, 59),
+        Field = rgb(18, 17, 30), Track = rgb(60, 56, 86), Outline = rgb(52, 48, 76),
+        Accent = rgb(242, 196, 90), AccentText = rgb(34, 24, 6),
+        Text = rgb(246, 242, 232), SubText = rgb(158, 153, 180),
+        Success = rgb(104, 208, 144), Warning = rgb(246, 160, 80),
+    }),
+    -- warm plum with a rose gold accent
+    ["Rose Gold"] = derive(Dark, {
+        Background = rgb(23, 15, 20), Topbar = rgb(32, 21, 28), Sidebar = rgb(27, 18, 24),
+        Panel = rgb(23, 15, 20), Element = rgb(41, 28, 36), ElementHover = rgb(55, 38, 48),
+        Field = rgb(29, 19, 26), Track = rgb(78, 57, 68), Outline = rgb(68, 49, 60),
+        Accent = rgb(240, 170, 150), AccentText = rgb(48, 22, 18),
+        Text = rgb(248, 238, 236), SubText = rgb(178, 154, 162),
+    }),
+    -- deep night blue with an electric pink accent
+    Fireworks = derive(Dark, {
+        Background = rgb(10, 13, 28), Topbar = rgb(15, 19, 39), Sidebar = rgb(12, 16, 33),
+        Panel = rgb(10, 13, 28), Element = rgb(21, 27, 52), ElementHover = rgb(30, 38, 70),
+        Field = rgb(14, 18, 36), Track = rgb(48, 58, 96), Outline = rgb(40, 49, 84),
+        Accent = rgb(226, 62, 134), AccentText = rgb(255, 255, 255),
+        Text = rgb(236, 240, 252), SubText = rgb(142, 154, 188),
+    }),
     Midnight = derive(Dark, {
         Background = rgb(11, 13, 22), Topbar = rgb(15, 18, 30), Sidebar = rgb(13, 16, 26),
         Panel = rgb(11, 13, 22), Element = rgb(21, 25, 40), ElementHover = rgb(29, 34, 54),
@@ -155,6 +227,25 @@ SAR.Themes = {
         Accent = rgb(220, 58, 58),
     }),
 }
+
+-- christmas edition theme names keep working (they don't show up in the theme list)
+local THEME_ALIASES = { Christmas = "New Year", Poinsettia = "Rose Gold", Frost = "Fireworks" }
+setmetatable(SAR.Themes, {
+    __index = function(t, name)
+        local alias = THEME_ALIASES[name]
+        return alias and rawget(t, alias) or nil
+    end,
+})
+
+local function themeName(name)
+    if rawget(SAR.Themes, name) == nil and THEME_ALIASES[name] then
+        return THEME_ALIASES[name]
+    end
+    return name
+end
+
+-- same for the flags in configs saved with the christmas edition
+local FLAG_ALIASES = { sar_snow = "sar_confetti", sar_snow_amount = "sar_confetti_amount" }
 
 ---------------------------------------------------------------- helpers
 
@@ -2617,7 +2708,7 @@ function Window:SetTheme(theme)
         if not data then
             return
         end
-        self.ThemeName = theme
+        self.ThemeName = themeName(theme)
     elseif type(theme) == "table" then
         data = theme
     else
@@ -2645,6 +2736,421 @@ end
 function Window:SetProfileVisible(state)
     self._profileWanted = state and true or false
     self:_refreshProfile()
+end
+
+---------------------------------------------------------------- new year extras
+
+local LIGHT_COLORS = {
+    rgb(250, 206, 104), rgb(238, 92, 148), rgb(96, 200, 236), rgb(178, 132, 246),
+}
+
+local PARTY_COLORS = {
+    rgb(246, 200, 92), rgb(238, 92, 148), rgb(88, 194, 232), rgb(172, 126, 244), rgb(110, 210, 150),
+}
+
+-- every 6th confetti piece is silver. darker on light themes so it never disappears
+local function silverColor(theme)
+    local bg = theme.Background
+    if (bg.R + bg.G + bg.B) / 3 > 0.55 then
+        return rgb(140, 148, 176)
+    end
+    return rgb(226, 230, 244)
+end
+
+-- small striped party hat sitting tilted on the window logo, drawn from plain frames
+local function partyHat(win, logo)
+    local hat = create(win, "Frame", {
+        Name = "PartyHat",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(10, -8),
+        Size = UDim2.fromOffset(13, 14),
+        Rotation = 18,
+        ZIndex = 4,
+        Parent = logo,
+    })
+    for i = 1, 5 do
+        local w = 1 + i * 2
+        create(win, "Frame", {
+            BackgroundColor3 = i % 2 == 1 and rgb(238, 72, 136) or rgb(255, 255, 255),
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset((13 - w) / 2, 1 + i * 2),
+            Size = UDim2.fromOffset(w, 2),
+            ZIndex = 4,
+            Parent = hat,
+        })
+    end
+    local pom = create(win, "Frame", {
+        BackgroundColor3 = rgb(120, 214, 246),
+        BorderSizePixel = 0,
+        Position = UDim2.new(0.5, -2, 0, 0),
+        Size = UDim2.fromOffset(4, 4),
+        ZIndex = 5,
+        Parent = hat,
+    })
+    corner(pom, 2)
+    return hat
+end
+
+-- falling confetti: a pool of small tumbling frames moved by one Heartbeat connection. it only
+-- runs while the window is visible and only touches the pieces the "Confetti amount" slider shows
+function Window:_buildConfetti(main)
+    local layer = create(self, "Frame", {
+        Name = "Confetti",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Visible = self._confettiOn,
+        ZIndex = 3,
+        Parent = main,
+    })
+    local rng = Random.new()
+    local pieces, silver = {}, {}
+    for i = 1, CONFETTI_POOL do
+        local isSilver = i % 6 == 0
+        local round = i % 4 == 0
+        local f = create(self, "Frame", {
+            BackgroundColor3 = isSilver and silverColor(self.Theme) or PARTY_COLORS[(i - 1) % #PARTY_COLORS + 1],
+            BackgroundTransparency = rng:NextNumber(0.35, 0.6),
+            BorderSizePixel = 0,
+            Size = round and UDim2.fromOffset(4, 4) or UDim2.fromOffset(3, rng:NextInteger(5, 7)),
+            Visible = i <= self._confettiCount,
+            Parent = layer,
+        })
+        if round then
+            corner(f, 2)
+        end
+        if isSilver then
+            table.insert(silver, f)
+        end
+        local s = {
+            f = f,
+            x = rng:NextNumber(),
+            y = rng:NextNumber(0, 520),
+            speed = rng:NextNumber(26, 58),
+            amp = rng:NextNumber(4, 14),
+            freq = rng:NextNumber(0.8, 2),
+            phase = rng:NextNumber(0, 6.28),
+            spin = (not round) and rng:NextNumber(60, 220) * (i % 2 == 0 and 1 or -1) or 0,
+        }
+        f.Position = UDim2.new(s.x, 0, 0, s.y)
+        f.Rotation = s.phase * 57
+        pieces[i] = s
+    end
+    self._confettiLayer = layer
+    self._confettiPieces = pieces
+
+    self:_hook(layer, function()
+        local c = silverColor(self.Theme)
+        for _, f in ipairs(silver) do
+            f.BackgroundColor3 = c
+        end
+    end)
+
+    local t = 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        if self._destroyed or not self._confettiOn or not self.Visible then
+            return
+        end
+        local h = layer.AbsoluteSize.Y
+        if h <= 0 then
+            return
+        end
+        dt = math.min(dt, 0.1)
+        t += dt
+        for i = 1, self._confettiCount do
+            local s = pieces[i]
+            local y = s.y + s.speed * dt
+            if y > h + 8 then
+                y = -8 - rng:NextNumber(0, 30)
+                s.x = rng:NextNumber()
+            end
+            s.y = y
+            s.f.Position = UDim2.new(s.x, math.sin(t * s.freq + s.phase) * s.amp, 0, y)
+            if s.spin ~= 0 then
+                s.f.Rotation = (s.phase * 57 + t * s.spin) % 360
+            end
+        end
+    end)
+end
+
+-- fireworks: a rocket flies up, then a ring of sparks opens, drops a little and fades out.
+-- the frames are pooled and nothing moves between bursts
+local ROCKET_TIME = 0.5
+local SPARK_TIME = 1.3
+
+function Window:_buildFireworks(main)
+    local layer = create(self, "Frame", {
+        Name = "Fireworks",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Visible = self._fireworksOn,
+        ZIndex = 3,
+        Parent = main,
+    })
+    local rng = Random.new()
+    local bursts = {}
+    for b = 1, FIREWORK_BURSTS do
+        local sparks = {}
+        for i = 1, FIREWORK_SPARKS do
+            local size = i % 2 == 0 and 3 or 4
+            local f = create(self, "Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                BorderSizePixel = 0,
+                Size = UDim2.fromOffset(size, size),
+                Visible = false,
+                Parent = layer,
+            })
+            corner(f, 2)
+            sparks[i] = { f = f, dx = 0, dy = 0 }
+        end
+        bursts[b] = { sparks = sparks, active = false, open = false, t = 0, x = 0, y = 0 }
+    end
+    self._fireworksLayer = layer
+    self._fireworksBursts = bursts
+
+    local function hide(burst)
+        burst.active = false
+        for _, s in ipairs(burst.sparks) do
+            s.f.Visible = false
+        end
+    end
+    self._hideFirework = hide
+
+    -- starts a free burst after "delay" seconds, false when all of them are busy
+    function self._launchFirework(delay)
+        for _, burst in ipairs(bursts) do
+            if not burst.active then
+                burst.active = true
+                burst.open = false
+                burst.t = -(delay or 0)
+                burst.x = rng:NextNumber(0.15, 0.85)
+                burst.y = rng:NextNumber(0.2, 0.5)
+                local color = PARTY_COLORS[rng:NextInteger(1, #PARTY_COLORS)]
+                local reach = rng:NextNumber(46, 78)
+                local turn = rng:NextNumber(0, 6.28)
+                for i, s in ipairs(burst.sparks) do
+                    local a = turn + i / FIREWORK_SPARKS * math.pi * 2
+                    local r = reach * (i % 2 == 0 and 0.6 or 1)
+                    s.dx, s.dy = math.cos(a) * r, math.sin(a) * r
+                    -- inner ring is always gold
+                    s.f.BackgroundColor3 = i % 2 == 0 and PARTY_COLORS[1] or color
+                    s.f.Visible = false
+                end
+                return true
+            end
+        end
+        return false
+    end
+
+    local function step(burst, dt, h)
+        burst.t += dt
+        local t = burst.t
+        if t < 0 then
+            return
+        end
+        if t < ROCKET_TIME then
+            local a = 1 - (1 - t / ROCKET_TIME) ^ 2
+            local rocket = burst.sparks[1].f
+            rocket.BackgroundTransparency = 0.2
+            rocket.Position = UDim2.new(burst.x, 0, 0, h + (burst.y - 1) * h * a)
+            rocket.Visible = true
+            return
+        end
+        local k = (t - ROCKET_TIME) / SPARK_TIME
+        if k >= 1 then
+            hide(burst)
+            return
+        end
+        local e = 1 - (1 - k) ^ 3
+        local fall = 28 * k * k
+        local fade = 0.15 + 0.85 * k * k
+        for _, s in ipairs(burst.sparks) do
+            s.f.Position = UDim2.new(burst.x, s.dx * e, burst.y, s.dy * e + fall)
+            s.f.BackgroundTransparency = fade
+            if not burst.open then
+                s.f.Visible = true
+            end
+        end
+        burst.open = true
+    end
+
+    local wait = rng:NextNumber(6, 10)
+    self:_connect(RunService.Heartbeat, function(dt)
+        if self._destroyed or not self._fireworksOn or not self.Visible then
+            return
+        end
+        local h = layer.AbsoluteSize.Y
+        if h <= 0 then
+            return
+        end
+        dt = math.min(dt, 0.1)
+        wait -= dt
+        if wait <= 0 then
+            wait = rng:NextNumber(5, 9)
+            self._launchFirework(0)
+        end
+        for _, burst in ipairs(bursts) do
+            if burst.active then
+                step(burst, dt, h)
+            end
+        end
+    end)
+end
+
+-- string of party lights hanging under the top bar (42px tall). bulbs blink in a 3 step chase
+function Window:_buildLights(main)
+    local row = create(self, "Frame", {
+        Name = "Lights",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 42),
+        Size = UDim2.new(1, 0, 0, 8),
+        Visible = self._lightsOn,
+        ZIndex = 3,
+        Parent = main,
+    })
+    local bulbs = {}
+    for i = 1, LIGHT_COUNT do
+        local b = create(self, "Frame", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            BackgroundColor3 = LIGHT_COLORS[(i - 1) % #LIGHT_COLORS + 1],
+            BorderSizePixel = 0,
+            Position = UDim2.new((i - 0.5) / LIGHT_COUNT, 0, 0, (i % 2 == 0) and 1 or 0),
+            Size = UDim2.fromOffset(4, 5),
+            Parent = row,
+        })
+        corner(b, 2)
+        bulbs[i] = b
+    end
+    self._lightsRow = row
+
+    local acc, phase = 0, 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        if self._destroyed or not self._lightsOn or not self.Visible then
+            return
+        end
+        acc += dt
+        if acc < 0.6 then
+            return
+        end
+        acc = 0
+        phase = (phase + 1) % 3
+        for i, b in ipairs(bulbs) do
+            b.BackgroundTransparency = ((i + phase) % 3 == 0) and 0.65 or 0
+        end
+    end)
+end
+
+-- footer: "SAR UI  |  2027 in 6d 08h 38m", clock with seconds on the last day, greeting otherwise.
+-- returns the seconds left (nil when it isn't December)
+function Window:_updateFooter()
+    local year, left = newYearInfo()
+    local text = "Happy New Year " .. year
+    if left and self._countdownOn then
+        local days = math.floor(left / 86400)
+        local hours = math.floor(left / 3600) % 24
+        local mins = math.floor(left / 60) % 60
+        if days > 0 then
+            text = string.format("%d in %dd %02dh %02dm", year, days, hours, mins)
+        else
+            text = string.format("%d in %02d:%02d:%02d", year, hours, mins, left % 60)
+        end
+    end
+    text = "SAR UI  |  " .. text
+    if self._footer and self._footer.Text ~= text then
+        self._footer.Text = text
+    end
+    return left, year
+end
+
+function Window:_startCountdown()
+    local before = self:_updateFooter()
+    task.spawn(function()
+        while not self._destroyed do
+            task.wait(1)
+            if self._destroyed then
+                break
+            end
+            local left, year = self:_updateFooter()
+            if before and not left then
+                -- it just turned midnight
+                self:Notify({
+                    Title = "Happy New Year " .. year .. "!",
+                    Content = "Have a great one.",
+                    Type = "Success",
+                    Duration = 8,
+                })
+                self:Celebrate(FIREWORK_BURSTS)
+            end
+            before = left
+        end
+    end)
+end
+
+-- sets off fireworks right now, one after another. does nothing while they're turned off or
+-- the window is hidden
+function Window:Celebrate(n)
+    if not self._launchFirework or not self._fireworksOn or not self.Visible then
+        return
+    end
+    for i = 1, math.clamp(math.floor(tonumber(n) or 1), 1, FIREWORK_BURSTS) do
+        self._launchFirework((i - 1) * 0.35)
+    end
+end
+
+function Window:SetConfetti(state)
+    self._confettiOn = state and true or false
+    if self._confettiLayer then
+        self._confettiLayer.Visible = self._confettiOn
+    end
+end
+
+function Window:SetConfettiAmount(n)
+    local pieces = self._confettiPieces or {}
+    n = math.clamp(math.floor(tonumber(n) or CONFETTI_DEFAULT), 0, #pieces)
+    self._confettiCount = n
+    for i, s in ipairs(pieces) do
+        s.f.Visible = i <= n
+    end
+end
+
+function Window:SetFireworks(state)
+    self._fireworksOn = state and true or false
+    if self._fireworksLayer then
+        self._fireworksLayer.Visible = self._fireworksOn
+    end
+    if not self._fireworksOn then
+        for _, burst in ipairs(self._fireworksBursts or {}) do
+            self._hideFirework(burst)
+        end
+    end
+end
+
+function Window:SetLights(state)
+    self._lightsOn = state and true or false
+    if self._lightsRow then
+        self._lightsRow.Visible = self._lightsOn
+    end
+end
+
+-- footer countdown in December, plain greeting when it's off
+function Window:SetCountdown(state)
+    self._countdownOn = state and true or false
+    self:_updateFooter()
+end
+
+-- names from the christmas edition
+Window.SetSnow = Window.SetConfetti
+Window.SetSnowAmount = Window.SetConfettiAmount
+
+-- floating open button (shows while the window is hidden)
+function Window:SetFloatingButton(state)
+    self._floating = state and true or false
+    if self._openButton then
+        self._openButton.Visible = self._floating and not self.Visible
+    end
 end
 
 function Window:SetProfile(info)
@@ -3048,7 +3554,7 @@ function Window:LoadConfig(name)
         return false, "Invalid config file"
     end
     for flag, raw in pairs(data) do
-        local entry = self._flags[flag]
+        local entry = self._flags[flag] or self._flags[FLAG_ALIASES[flag] or flag]
         if entry then
             pcall(function()
                 entry.el:Set(decodeValue(raw))
@@ -3139,6 +3645,67 @@ function Window:CreateSettingsTab(opts)
         CallOnCreate = false,
         Callback = function(v)
             self:SetProfileVisible(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "Floating button",
+        Desc = "Shows a button to reopen the window when it is hidden.",
+        Default = self._floating,
+        Flag = "sar_floating_button",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetFloatingButton(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "Confetti",
+        Desc = "Confetti drifts down over the window.",
+        Default = self._confettiOn,
+        Flag = "sar_confetti",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetConfetti(v)
+        end,
+    })
+    ui:Slider({
+        Title = "Confetti amount",
+        Min = 0,
+        Max = CONFETTI_POOL,
+        Default = self._confettiCount,
+        Flag = "sar_confetti_amount",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetConfettiAmount(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "Fireworks",
+        Desc = "Fireworks go off over the window now and then.",
+        Default = self._fireworksOn,
+        Flag = "sar_fireworks",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetFireworks(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "Party lights",
+        Desc = "Twinkling lights hang under the top bar.",
+        Default = self._lightsOn,
+        Flag = "sar_lights",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetLights(v)
+        end,
+    })
+    ui:Toggle({
+        Title = "New Year countdown",
+        Desc = "Shows the time left until the new year at the bottom.",
+        Default = self._countdownOn,
+        Flag = "sar_countdown",
+        CallOnCreate = false,
+        Callback = function(v)
+            self:SetCountdown(v)
         end,
     })
     ui:Button({
@@ -3264,14 +3831,15 @@ end
 ---------------------------------------------------------------- loading screen
 
 -- { status text, progress target, share of the total time }
+local NEW_YEAR = tostring((newYearInfo()))
 local LOAD_STEPS = {
-    { "initializing core", 0.12, 0.10 },
-    { "loading themes", 0.30, 0.16 },
-    { "building window", 0.50, 0.20 },
-    { "hooking elements", 0.68, 0.16 },
-    { "syncing config", 0.86, 0.18 },
-    { "finishing up", 0.96, 0.12 },
-    { "ready", 1, 0.08 },
+    { "unwrapping " .. NEW_YEAR, 0.12, 0.10 },
+    { "hanging the party lights", 0.30, 0.16 },
+    { "filling the confetti cannons", 0.50, 0.20 },
+    { "loading the fireworks", 0.68, 0.16 },
+    { "setting the countdown", 0.86, 0.18 },
+    { "3... 2... 1...", 0.96, 0.12 },
+    { "happy new year " .. NEW_YEAR, 1, 0.08 },
 }
 
 -- lucide "tornado" icon drawn from 5 rounded bars
@@ -3309,6 +3877,33 @@ local function tornadoIcon(win, parent, size, color)
     return box
 end
 
+-- confetti shooting out from behind the loading card (goes away with the loader gui)
+local function confettiPop(gui)
+    local rng = Random.new()
+    local n = MOBILE and 14 or 24
+    for i = 1, n do
+        local p = create(nil, "Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(5, 9),
+            BackgroundColor3 = PARTY_COLORS[(i - 1) % #PARTY_COLORS + 1],
+            BorderSizePixel = 0,
+            Rotation = rng:NextNumber(0, 360),
+            ZIndex = 0,
+            Parent = gui,
+        })
+        local a = (i / n) * math.pi * 2
+        tween(p, {
+            Position = UDim2.new(
+                0.5, math.cos(a) * rng:NextNumber(190, 260),
+                0.5, math.sin(a) * rng:NextNumber(100, 170)
+            ),
+            Rotation = rng:NextNumber(-360, 720),
+            BackgroundTransparency = 1,
+        }, 0.6, Enum.EasingStyle.Quad)
+    end
+end
+
 local function playLoader(opts, theme)
     removeOld("SAR_UI_Loader")
 
@@ -3324,6 +3919,7 @@ local function playLoader(opts, theme)
 
     -- dim backdrop
     local dim = create(nil, "Frame", {
+        ZIndex = 0,
         Size = UDim2.fromScale(1, 1),
         BackgroundColor3 = Color3.new(0, 0, 0),
         BackgroundTransparency = 1,
@@ -3390,7 +3986,7 @@ local function playLoader(opts, theme)
         Parent = card,
     })
     textLabel(nil, {
-        Text = "loading interface",
+        Text = "hello " .. NEW_YEAR,
         Font = FONT_REG,
         TextSize = 13,
         TextColor3 = theme.SubText,
@@ -3503,9 +4099,10 @@ local function playLoader(opts, theme)
         task.wait(d)
     end
 
-    -- done: turn green for a beat, then fade out
+    -- done: turn green for a beat with a confetti pop, then fade out
     status.TextColor3 = theme.Success
     percent.Text = "100%"
+    confettiPop(gui)
     task.wait(0.3)
 
     alive = false
@@ -3524,11 +4121,13 @@ function SAR:CreateWindow(opts)
 
     local self = setmetatable({}, Window)
     self.Title = opts.Title or "SAR UI"
-    self.ThemeName = type(opts.Theme) == "string" and opts.Theme or "Custom"
-    local baseTheme = type(opts.Theme) == "table" and opts.Theme or SAR.Themes[opts.Theme or "Dark"] or Dark
+    self.ThemeName = type(opts.Theme) == "string" and themeName(opts.Theme) or "Custom"
+    local baseTheme = type(opts.Theme) == "table" and opts.Theme
+        or SAR.Themes[opts.Theme or "New Year"]
+        or SAR.Themes["New Year"]
     self.Theme = derive(Dark, baseTheme)
     if self.ThemeName == "Custom" and type(opts.Theme) ~= "table" then
-        self.ThemeName = "Dark"
+        self.ThemeName = "New Year"
     end
     self.Flags = {}
     self.Tabs = {}
@@ -3550,6 +4149,15 @@ function SAR:CreateWindow(opts)
     self._breakpoint = tonumber(opts.CompactBreakpoint) or 680
     self._resizable = opts.Resizable ~= false
     self._autoSize = opts.Size == nil
+
+    -- new year extras
+    self._confettiOn = either(opts.Confetti, opts.Snow) ~= false
+    self._confettiCount = math.clamp(
+        math.floor(tonumber(either(opts.ConfettiAmount, opts.SnowAmount)) or CONFETTI_DEFAULT), 0, CONFETTI_POOL
+    )
+    self._fireworksOn = opts.Fireworks ~= false
+    self._countdownOn = opts.Countdown ~= false
+    self._lightsOn = opts.Lights ~= false
     self._drawer = nil
 
     local LW = opts.LeftWidth or 168
@@ -3702,6 +4310,10 @@ function SAR:CreateWindow(opts)
         }, { BackgroundColor3 = "Accent" })
         corner(logo, 4)
         tornadoIcon(self, logo, 16, "AccentText")
+    end
+
+    if either(opts.PartyHat, opts.SantaHat) ~= false then
+        partyHat(self, logo)
     end
 
     self._titleLabel = textLabel(self, {
@@ -4145,7 +4757,7 @@ function SAR:CreateWindow(opts)
         end
     end)
 
-    -- fixed footer text under the profile. plain TextLabel, no API touches it
+    -- footer text under the profile: greeting, or the countdown in December
     self._footer = textLabel(self, {
         Name = "Footer",
         Text = "SAR UI",
@@ -4157,6 +4769,8 @@ function SAR:CreateWindow(opts)
         Position = UDim2.new(0.5, 0, 1, -5),
         Parent = mid,
     }, "SubText")
+
+    self:_startCountdown()
 
     self:SetProfile({ UserId = player and player.UserId or 1 })
 
@@ -4230,6 +4844,11 @@ function SAR:CreateWindow(opts)
     else
         grip.Visible = false
     end
+
+    -- new year extras: confetti, fireworks + lights (drawn above the pages, below dialogs)
+    self:_buildConfetti(main)
+    self:_buildFireworks(main)
+    self:_buildLights(main)
 
     -- notifications (300 wide max, shrinks on narrow screens)
     local notif = create(self, "Frame", {
@@ -4349,6 +4968,7 @@ function SAR:CreateWindow(opts)
     self.Visible = false
     main.Visible = false
     self:Toggle(true)
+    self:Celebrate(FIREWORK_BURSTS)
     return self
 end
 
